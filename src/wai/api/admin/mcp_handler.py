@@ -47,6 +47,8 @@ async def _handle_mcp_request(
     start = time.time()
     if hasattr(server, "handle"):
         result = server.handle(body, identity=key_info)
+        if asyncio.iscoroutine(result):
+            result = await result
     else:
         # Simplified stub for management MCP server
         try:

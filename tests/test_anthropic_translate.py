@@ -61,6 +61,7 @@ def test_sampling_params_stop_stream_metadata_and_dropped_fields():
     assert out["stop"] == ["END", "STOP"]
     assert out["stream"] is True
     assert out["user"] == "u-1"
+    assert out["reasoning_effort"] == "low"
     for dropped in ("top_k", "thinking", "service_tier", "metadata", "stop_sequences"):
         assert dropped not in out
 
@@ -160,6 +161,7 @@ def test_tool_use_and_tool_result_round_trip():
     assert msgs[1] == {
         "role": "assistant",
         "content": "Checking.",
+        "reasoning": "hmm",
         "tool_calls": [
             {"id": "toolu_1", "type": "function", "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'}},
             {"id": "toolu_2", "type": "function", "function": {"name": "get_weather", "arguments": '{"city": "Rome"}'}},
@@ -256,6 +258,15 @@ def _completion(message, finish="stop", usage=None):
         "choices": [{"index": 0, "message": message, "finish_reason": finish}],
         "usage": usage or {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
     }
+
+
+def test_reasoning_becomes_thinking_block():
+    msg = openai_to_anthropic(
+        _completion({"role": "assistant", "content": "ready", "reasoning": "short plan"}),
+        "m",
+    )
+    assert msg["content"][0] == {"type": "thinking", "thinking": "short plan", "signature": ""}
+    assert msg["content"][1] == {"type": "text", "text": "ready"}
 
 
 def test_text_response():

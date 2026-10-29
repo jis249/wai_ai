@@ -53,9 +53,10 @@ def create_admin_router() -> APIRouter:
     public.add_api_route(f"{API_PREFIX}/setup/status", setup.setup_status, methods=["GET"], tags=["setup"])
 
     h = get_handler()
-    if h.sso_provider is not None:
-        public.add_api_route(f"{API_PREFIX}/auth/oidc/login", auth.oidc_login, methods=["GET"], tags=["auth"])
-        public.add_api_route(f"{API_PREFIX}/auth/oidc/callback", auth.oidc_callback, methods=["GET"], tags=["auth"])
+    # Always registered: the provider may come up after startup (discovery retry), and both handlers
+    # already refuse while it is None.
+    public.add_api_route(f"{API_PREFIX}/auth/oidc/login", auth.oidc_login, methods=["GET"], tags=["auth"])
+    public.add_api_route(f"{API_PREFIX}/auth/oidc/callback", auth.oidc_callback, methods=["GET"], tags=["auth"])
 
     root.include_router(public)
 

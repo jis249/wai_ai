@@ -123,7 +123,7 @@ def _builtin_wai_server() -> MCPServerResponse:
         is_active=True,
         source="builtin",
         code_mode_enabled=True,
-        description="Built-in management MCP server (list models, usage, keys)",
+        description="Built-in WAI tools: your models, health, usage, budget, keys, teams, MCP servers and recent errors",
         created_at=now,
         updated_at=now,
     )

@@ -164,6 +164,17 @@ class StreamConverter:
         choice = choices[0]
         delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
 
+        reasoning = delta.get("reasoning")
+        if not isinstance(reasoning, str) or not reasoning:
+            reasoning = delta.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning:
+            if self._open is None or self._open[0] != "thinking":
+                out.extend(self._close_open())
+                out.append(self._block_start({"type": "thinking", "thinking": "", "signature": ""}))
+                self._open = ("thinking", None)
+            self._out_chars += len(reasoning)
+            out.append(self._delta({"type": "thinking_delta", "thinking": reasoning}))
+
         text = delta.get("content")
         if not text and isinstance(delta.get("refusal"), str):
             text = delta["refusal"]
@@ -244,7 +255,11 @@ class StreamConverter:
         if kind == "tool":
             self._tools[key].closed = True
         self._open = None
-        return [sse("content_block_stop", {"type": "content_block_stop", "index": self._next_block - 1})]
+        out = []
+        if kind == "thinking":
+            out.append(self._delta({"type": "signature_delta", "signature": ""}))
+        out.append(sse("content_block_stop", {"type": "content_block_stop", "index": self._next_block - 1}))
+        return out
 
 
 async def convert_stream(

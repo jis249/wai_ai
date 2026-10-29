@@ -42,8 +42,8 @@ settings:
   # Hybrid auto router: model "auto" picks from accessible models
   auto_router:
     enabled: true
-    default_model: qwen3-coder:30b-gpu
-    classifier_model: qwen3-coder:30b-gpu
+    default_model: qwen3.8:27b-gpu
+    classifier_model: qwen3.8:27b-gpu
     classifier_timeout_seconds: 8
     # complex_mode: random | fixed
     complex_mode: random
@@ -107,3 +107,16 @@ reliability:
 #   default_org_name: "Example Org"  # created at startup if missing; new SSO users join it
 #   default_org_slug: example-org
 #   migrate_from_org_slug: default   # existing users in this org move to default_org_slug on SSO login
+
+# Optional: MCP servers offered through the gateway at /api/v1/mcp/<alias>. Synced on startup
+# (source "yaml"); servers created in the dashboard with the same alias are left untouched.
+# A server whose token env var is empty stays disabled until the token is set.
+# mcp_servers:
+#   - alias: mslearn
+#     name: Microsoft Learn
+#     url: https://learn.microsoft.com/api/mcp
+#   - alias: github
+#     name: GitHub
+#     url: https://api.githubcopilot.com/mcp/readonly
+#     auth_type: bearer          # none | bearer | header (uses auth_header)
+#     auth_token: ${GITHUB_MCP_TOKEN}

@@ -21,7 +21,8 @@ from wai.api.health.routes import register_health_routes
 from wai.audit.logger import AuditLogger
 from wai.audit.middleware import AuditMiddleware
 from wai.auth.bootstrap import bootstrap, ensure_sso_default_org, print_bootstrap_credentials
-from wai.auth.oidc import build_sso_provider
+from wai.auth.oidc import build_sso_provider, retry_sso_discovery, sso_config_missing
+from wai.mcp.builtin import WaiMCPServer
 from wai.config import load
 from wai.config.models import Config as ConfigModel
 from wai.crypto.aes import parse_key
@@ -95,6 +96,21 @@ def create_app(config: ConfigModel | None = None, config_path: str = "") -> Fast
 
         enc_key = parse_key(cfg.settings.encryption_key)
         await sync_yaml_models(db, cfg.models, enc_key, logger)
+
+        from wai.mcp.yaml_sync import refresh_tools, sync_yaml_mcp_servers
+
+        mcp_ids = await sync_yaml_mcp_servers(
+            db,
+            cfg.mcp_servers,
+            enc_key,
+            allow_private=os.environ.get("WAI_MCP_ALLOW_PRIVATE_URLS", "").lower() in ("1", "true", "yes"),
+            log=logger,
+        )
+        if mcp_ids:
+            # Tool discovery talks to external servers; never hold up startup for it.
+            mcp_task = asyncio.create_task(refresh_tools(db, mcp_ids, enc_key, logger))
+            state.setdefault("background_tasks", set()).add(mcp_task)
+            mcp_task.add_done_callback(state["background_tasks"].discard)
         await load_db_into_registry(db, registry, enc_key, logger)
 
         from wai.api.admin.common import derive_hmac_secret
@@ -136,11 +152,18 @@ def create_app(config: ConfigModel | None = None, config_path: str = "") -> Fast
             brute_force=brute_force,
             audit_logger=audit_logger,
             update_checker=UpdateChecker(),
+            mcp_server=WaiMCPServer(get_handler),
             sso_config=cfg.sso,
             sso_provider=await build_sso_provider(cfg.sso, logger),
             # Internal MCP servers (private IPs / split-horizon DNS) need WAI_MCP_ALLOW_PRIVATE_URLS=true.
             mcp_allow_private_urls=os.environ.get("WAI_MCP_ALLOW_PRIVATE_URLS", "").lower() in ("1", "true", "yes"),
         )
+        if handler.sso_provider is None and cfg.sso.enabled and not sso_config_missing(cfg.sso):
+            # Discovery failed (e.g. DNS not ready at boot); keep trying instead of leaving SSO off until restart.
+            def _set_sso_provider(provider) -> None:
+                handler.sso_provider = provider
+
+            state["sso_retry_task"] = asyncio.create_task(retry_sso_discovery(cfg.sso, logger, _set_sso_provider))
         await handler.seed_key_cache()
         await reload_admin_model_registry(handler)
 
@@ -212,6 +235,9 @@ def create_app(config: ConfigModel | None = None, config_path: str = "") -> Fast
 
         yield
 
+        sso_retry = state.pop("sso_retry_task", None)
+        if sso_retry is not None:
+            sso_retry.cancel()
         hc = state.get("health_checker")
         if hc is not None:
             await hc.stop()

@@ -185,3 +185,22 @@ def test_split_utf8_and_crlf_lines():
     events = _run(items)
     texts = [d["delta"]["text"] for n, d in events if n == "content_block_delta"]
     assert texts == ["héllo"]
+
+
+def test_reasoning_streams_as_thinking_before_text():
+    items = _sse_lines(
+        _chunk({"reasoning": "plan"}),
+        _chunk({"content": "ready"}),
+        _chunk({}, finish="stop"),
+        b"[DONE]",
+    )
+    events = _run(items)
+    thinking = [d for n, d in events if n == "content_block_start" and d["content_block"]["type"] == "thinking"]
+    deltas = [d["delta"] for n, d in events if n == "content_block_delta"]
+    assert thinking and thinking[0]["content_block"]["signature"] == ""
+    assert {"type": "thinking_delta", "thinking": "plan"} in deltas
+    assert {"type": "signature_delta", "signature": ""} in deltas
+    assert {"type": "text_delta", "text": "ready"} in deltas
+    think_at = next(i for i, d in enumerate(deltas) if d.get("type") == "thinking_delta")
+    text_at = next(i for i, d in enumerate(deltas) if d.get("type") == "text_delta")
+    assert think_at < text_at

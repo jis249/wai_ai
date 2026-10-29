@@ -1,8 +1,10 @@
 """Anthropic Messages API <-> OpenAI chat completions translation (pure functions, no I/O).
 
 Documented lossy points:
-- ``top_k``, ``thinking``, ``cache_control``, ``service_tier`` and other Anthropic-only fields are dropped.
-- ``thinking`` / ``redacted_thinking`` blocks in assistant history are dropped.
+- ``top_k``, ``cache_control``, ``service_tier`` and other Anthropic-only fields are dropped.
+- ``thinking`` is mapped to Qwen/OpenAI ``reasoning_effort``. Assistant thinking text is kept as
+  ``reasoning`` so preserve-thinking models can use it on the next turn. Redacted thinking data
+  is kept the same way. Thinking signatures are not cryptographic and are not verified.
 - Server tools (``{"type": "web_search_20250305", ...}`` without ``input_schema``) are dropped; only
   client tools with an ``input_schema`` become OpenAI functions.
 - ``tool_result.is_error`` has no OpenAI equivalent: the tool message content is prefixed with ``Error: ``.
@@ -155,6 +157,7 @@ def _assistant_message(content: Any) -> dict[str, Any]:
     if not isinstance(content, list):
         raise TranslationError("message content must be a string or a list of content blocks")
     texts: list[str] = []
+    thoughts: list[str] = []
     tool_calls: list[dict[str, Any]] = []
     for b in content:
         if isinstance(b, str):
@@ -177,8 +180,14 @@ def _assistant_message(content: Any) -> dict[str, Any]:
                     },
                 }
             )
-        # thinking, redacted_thinking, server_tool_use, *_tool_result and anything else: dropped.
+        elif btype == "thinking" and isinstance(b.get("thinking"), str) and b["thinking"]:
+            thoughts.append(b["thinking"])
+        elif btype == "redacted_thinking" and isinstance(b.get("data"), str) and b["data"]:
+            thoughts.append(b["data"])
+        # server_tool_use, *_tool_result and anything else: dropped.
     msg: dict[str, Any] = {"role": "assistant", "content": "".join(texts) if texts else None}
+    if thoughts:
+        msg["reasoning"] = "\n\n".join(thoughts)
     if tool_calls:
         msg["tool_calls"] = tool_calls
     elif msg["content"] is None:
@@ -308,7 +317,33 @@ def anthropic_to_openai(body: Any) -> dict[str, Any]:
     metadata = body.get("metadata")
     if isinstance(metadata, dict) and isinstance(metadata.get("user_id"), str) and metadata["user_id"]:
         out["user"] = metadata["user_id"]
+    effort = _reasoning_effort(body.get("thinking"))
+    if effort:
+        out["reasoning_effort"] = effort
+    if any(isinstance(m, dict) and m.get("reasoning") for m in messages):
+        out["preserve_thinking"] = True
     return out
+
+
+def _reasoning_effort(thinking: Any) -> str | None:
+    """Map an Anthropic thinking config onto Qwen reasoning_effort levels."""
+    if not isinstance(thinking, dict):
+        return None
+    kind = str(thinking.get("type") or "").lower()
+    if kind in ("disabled", "off"):
+        return "none"
+    if kind == "adaptive":
+        return "medium"
+    if kind != "enabled":
+        return None
+    budget = thinking.get("budget_tokens")
+    if isinstance(budget, bool) or not isinstance(budget, int):
+        return "medium"
+    if budget < 4000:
+        return "low"
+    if budget < 16000:
+        return "medium"
+    return "xhigh"
 
 
 # --- token estimate ------------------------------------------------------------------------------
@@ -434,6 +469,11 @@ def openai_to_anthropic(doc: dict[str, Any], model: str) -> dict[str, Any]:
     message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
 
     content: list[dict[str, Any]] = []
+    reasoning = message.get("reasoning")
+    if not isinstance(reasoning, str) or not reasoning:
+        reasoning = message.get("reasoning_content")
+    if isinstance(reasoning, str) and reasoning:
+        content.append({"type": "thinking", "thinking": reasoning, "signature": ""})
     text = message.get("content")
     if isinstance(text, list):  # some backends return content parts
         text = "".join(p.get("text", "") for p in text if isinstance(p, dict))

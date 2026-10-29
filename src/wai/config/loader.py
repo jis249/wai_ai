@@ -193,8 +193,8 @@ def _auto_router(raw: dict[str, Any]) -> AutoRouterSettings:
         mode = "random"
     return AutoRouterSettings(
         enabled=True if enabled is None else bool(enabled),
-        default_model=str(raw.get("default_model") or "qwen3-coder:30b-gpu"),
-        classifier_model=str(raw.get("classifier_model") or raw.get("default_model") or "qwen3-coder:30b-gpu"),
+        default_model=str(raw.get("default_model") or "qwen3.8:27b-gpu"),
+        classifier_model=str(raw.get("classifier_model") or raw.get("default_model") or "qwen3.8:27b-gpu"),
         classifier_timeout_seconds=float(timeout if timeout is not None else 8.0),
         complex_mode=mode,
         complex_model=str(raw.get("complex_model") or ""),

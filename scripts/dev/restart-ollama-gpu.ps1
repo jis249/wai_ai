@@ -9,6 +9,7 @@ $ErrorActionPreference = "Stop"
 
 $settings = @{
     OLLAMA_FLASH_ATTENTION = "1"
+    OLLAMA_KV_CACHE_TYPE = "q8_0"
     OLLAMA_KEEP_ALIVE = $KeepAlive
     OLLAMA_MAX_LOADED_MODELS = [string]$MaxLoadedModels
     OLLAMA_NUM_PARALLEL = [string]$NumParallel
@@ -45,6 +46,7 @@ for ($i = 0; $i -lt 30; $i++) {
         Invoke-RestMethod -Uri "http://$HostAddress/api/tags" -TimeoutSec 2 | Out-Null
         Write-Host "Ollama restarted with GPU performance settings."
         Write-Host "OLLAMA_FLASH_ATTENTION=$($settings.OLLAMA_FLASH_ATTENTION)"
+        Write-Host "OLLAMA_KV_CACHE_TYPE=$($settings.OLLAMA_KV_CACHE_TYPE)"
         Write-Host "OLLAMA_KEEP_ALIVE=$($settings.OLLAMA_KEEP_ALIVE)"
         Write-Host "OLLAMA_MAX_LOADED_MODELS=$($settings.OLLAMA_MAX_LOADED_MODELS)"
         Write-Host "OLLAMA_NUM_PARALLEL=$($settings.OLLAMA_NUM_PARALLEL)"

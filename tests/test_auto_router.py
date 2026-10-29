@@ -11,7 +11,7 @@ from wai.proxy.auto_router import (
 )
 
 
-DEFAULT = "qwen3-coder:30b-gpu"
+DEFAULT = "qwen3.8:27b-gpu"
 
 
 def _pool():
@@ -59,6 +59,28 @@ def test_complex_prefers_stronger_not_default():
     assert decision is not None
     assert decision.model_name == "gpt-4o-azure"
     assert "complex" in decision.detail
+
+
+def test_video_prefers_qwen_model():
+    signals = extract_prompt_signals(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "What happens in this clip?"},
+                        {"type": "video_url", "video_url": {"url": "https://example.com/a.mp4"}},
+                    ],
+                }
+            ]
+        }
+    )
+    assert signals.has_video
+    assert not signals.has_images
+    decision = heuristic_route(signals, _pool(), default_model=DEFAULT)
+    assert decision is not None
+    assert decision.model_name == DEFAULT
+    assert decision.detail == "video input"
 
 
 def test_vision_prefers_vision_name():

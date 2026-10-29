@@ -7,7 +7,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlencode
 
 import httpx
@@ -160,10 +160,8 @@ class OIDCProvider:
         self._jwks_fetched_at = time.monotonic()
 
 
-async def build_sso_provider(cfg: SSOConfig, log: logging.Logger) -> OIDCProvider | None:
-    """Return a ready provider, or None (logged) when SSO is disabled or misconfigured."""
-    if not cfg.enabled:
-        return None
+def sso_config_missing(cfg: SSOConfig) -> list[str]:
+    """Names of required SSO settings that are unset (empty when the config is usable)."""
     missing = [
         name for name, value in (
             ("issuer", cfg.issuer), ("client_id", cfg.client_id),
@@ -173,13 +171,44 @@ async def build_sso_provider(cfg: SSOConfig, log: logging.Logger) -> OIDCProvide
     # An unset tenant id interpolates to ".../microsoftonline.com//v2.0".
     if "//v2.0" in cfg.issuer:
         missing.append("issuer tenant id")
+    return missing
+
+
+async def build_sso_provider(cfg: SSOConfig, log: logging.Logger) -> OIDCProvider | None:
+    """Return a ready provider, or None (logged) when SSO is disabled, misconfigured or unreachable."""
+    if not cfg.enabled:
+        return None
+    missing = sso_config_missing(cfg)
     if missing:
         log.error("sso.enabled is true but %s not set; SSO login disabled", ", ".join(missing))
         return None
     try:
         provider = await OIDCProvider.discover(cfg)
     except Exception as exc:
-        log.error("SSO discovery failed for %s: %s; SSO login disabled", cfg.issuer, exc)
+        log.error("SSO discovery failed for %s: %s; will retry in the background", cfg.issuer, exc)
         return None
     log.info("SSO enabled via %s", provider.issuer)
     return provider
+
+
+async def retry_sso_discovery(
+    cfg: SSOConfig,
+    log: logging.Logger,
+    on_ready: Callable[[OIDCProvider], None],
+    *,
+    initial_delay: float = 10.0,
+    max_delay: float = 300.0,
+) -> None:
+    """Retry discovery with backoff until it succeeds, e.g. when DNS isn't up yet at boot."""
+    delay = initial_delay
+    while True:
+        await asyncio.sleep(delay)
+        try:
+            provider = await OIDCProvider.discover(cfg)
+        except Exception as exc:
+            log.warning("SSO discovery retry failed for %s: %s", cfg.issuer, exc)
+            delay = min(delay * 2, max_delay)
+            continue
+        log.info("SSO enabled via %s", provider.issuer)
+        on_ready(provider)
+        return

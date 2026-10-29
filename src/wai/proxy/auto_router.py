@@ -62,19 +62,20 @@ _SIMPLE_RE = re.compile(
 )
 
 _VISION_NAME_RE = re.compile(
-    r"(vision|gpt-4o|gpt-4\.1|gpt-4-turbo|gemini|claude-3|llava|moondream|qwen.?vl)",
+    r"(vision|gpt-4o|gpt-4\.1|gpt-4-turbo|gemini|claude-3|llava|moondream|qwen.?vl|qwen3\.8)",
     re.IGNORECASE,
 )
+_VIDEO_NAME_RE = re.compile(r"(qwen3\.8|video)", re.IGNORECASE)
 _STRONG_NAME_RE = re.compile(
     r"(gpt-4|o1|o3|claude|opus|sonnet|70b|72b|405b|r1|deepseek-r1|large)",
     re.IGNORECASE,
 )
 _CODER_NAME_RE = re.compile(
-    r"(coder|code|codellama|deepseek-coder|starcoder|qwen3-coder)",
+    r"(coder|code|codellama|deepseek-coder|starcoder|qwen3-coder|qwen3\.8)",
     re.IGNORECASE,
 )
 _SMALL_NAME_RE = re.compile(
-    r"(mini|nano|tiny|7b|8b|3b|1b|haiku|flash|small)",
+    r"(mini|nano|tiny|(?<!\d)(?:7b|8b|3b|1b)|haiku|flash|small)",
     re.IGNORECASE,
 )
 
@@ -82,8 +83,8 @@ _SMALL_NAME_RE = re.compile(
 @dataclass
 class AutoRouterConfig:
     enabled: bool = True
-    default_model: str = "qwen3-coder:30b-gpu"
-    classifier_model: str = "qwen3-coder:30b-gpu"
+    default_model: str = "qwen3.8:27b-gpu"
+    classifier_model: str = "qwen3.8:27b-gpu"
     classifier_timeout_seconds: float = 8.0
     # How to pick when the prompt looks complex.
     # random = random accessible model; fixed = complex_model (fallback to random).
@@ -133,6 +134,7 @@ class PromptSignals:
     # Whole request incl. tool/function schemas: what the routed model must fit.
     context_tokens: int = 0
     has_images: bool = False
+    has_video: bool = False
     is_code_heavy: bool = False
     is_complex: bool = False
     is_simple: bool = False
@@ -225,27 +227,37 @@ def candidates_from_models(
     return out
 
 
-def _content_to_text(content: Any) -> tuple[str, bool]:
-    """Return text and whether the content block includes images."""
+def _media_flags(btype: str) -> tuple[bool, bool]:
+    """Return (is_image, is_video) for an OpenAI-style content block type."""
+    if btype in ("video_url", "input_video", "video") or btype.startswith("video"):
+        return False, True
+    if btype in ("image_url", "image") or "image" in btype:
+        return True, False
+    return False, False
+
+
+def _content_to_text(content: Any) -> tuple[str, bool, bool]:
+    """Return text, whether the content includes images, and whether it includes video."""
     has_images = False
+    has_video = False
     if isinstance(content, str):
-        return content, has_images
+        return content, has_images, has_video
     if isinstance(content, list):
         parts: list[str] = []
         for block in content:
             if not isinstance(block, dict):
                 continue
-            btype = str(block.get("type", ""))
-            if btype in ("image_url", "image") or "image" in btype:
-                has_images = True
+            image, video = _media_flags(str(block.get("type", "")))
+            has_images = has_images or image
+            has_video = has_video or video
             text = block.get("text")
             if isinstance(text, str):
                 parts.append(text)
-        return "\n".join(parts), has_images
-    return "", has_images
+        return "\n".join(parts), has_images, has_video
+    return "", has_images, has_video
 
 
-def _last_user_text(envelope: dict[str, Any]) -> tuple[str, bool]:
+def _last_user_text(envelope: dict[str, Any]) -> tuple[str, bool, bool]:
     messages = envelope.get("messages")
     if isinstance(messages, list):
         for msg in reversed(messages):
@@ -254,25 +266,26 @@ def _last_user_text(envelope: dict[str, Any]) -> tuple[str, bool]:
             return _content_to_text(msg.get("content"))
     prompt = envelope.get("prompt")
     if isinstance(prompt, str):
-        return prompt, False
+        return prompt, False, False
     input_text = envelope.get("input")
     if isinstance(input_text, str):
-        return input_text, False
-    return "", False
+        return input_text, False, False
+    return "", False, False
 
 
 def extract_prompt_signals(envelope: dict[str, Any]) -> PromptSignals:
     parts: list[str] = []
     has_images = False
+    has_video = False
 
     messages = envelope.get("messages")
     if isinstance(messages, list):
         for msg in messages:
             if not isinstance(msg, dict):
                 continue
-            text, msg_images = _content_to_text(msg.get("content"))
-            if msg_images:
-                has_images = True
+            text, msg_images, msg_video = _content_to_text(msg.get("content"))
+            has_images = has_images or msg_images
+            has_video = has_video or msg_video
             if text:
                 parts.append(text)
 
@@ -285,9 +298,9 @@ def extract_prompt_signals(envelope: dict[str, Any]) -> PromptSignals:
         parts.append(input_text)
 
     text = "\n".join(parts).strip()
-    last_user_text, last_user_images = _last_user_text(envelope)
-    if last_user_images:
-        has_images = True
+    last_user_text, last_user_images, last_user_video = _last_user_text(envelope)
+    has_images = has_images or last_user_images
+    has_video = has_video or last_user_video
     last_user_text = last_user_text.strip()
 
     est = max(1, len(text) // 4) if text else 0
@@ -319,11 +332,12 @@ def extract_prompt_signals(envelope: dict[str, Any]) -> PromptSignals:
         and signal_est < 80
         and not is_code
         and not has_images
+        and not has_video
         and not is_complex
     )
 
     confidence = 0.35
-    if has_images:
+    if has_video or has_images:
         confidence = 0.95
     elif is_complex:
         confidence = 0.85
@@ -345,6 +359,7 @@ def extract_prompt_signals(envelope: dict[str, Any]) -> PromptSignals:
         last_user_tokens=last_est,
         context_tokens=est + schema_chars // 4,
         has_images=has_images,
+        has_video=has_video,
         is_code_heavy=is_code,
         is_complex=is_complex,
         is_simple=is_simple,
@@ -421,6 +436,12 @@ def heuristic_route(
     """Return a routing decision from heuristics, or None if no candidates."""
     if not candidates:
         return None
+
+    if signals.has_video:
+        video = [c for c in candidates if _VIDEO_NAME_RE.search(c.name)]
+        pool = video or [c for c in candidates if c.vision] or candidates
+        pick = max(pool, key=_strength_score)
+        return RoutingDecision(pick.name, REASON_HEURISTIC, "video input")
 
     if signals.has_images:
         vision = [c for c in candidates if c.vision]
@@ -518,7 +539,7 @@ class AutoRouter:
         # Agent/editor sessions resend the whole conversation every turn. Keep one model per
         # conversation (stable behaviour, warm provider prompt caches) and only ever upgrade.
         # Keyed on the unfiltered pool so the key survives the conversation outgrowing a model.
-        session_key = "" if signals.has_images else self._session_key(envelope, candidates, scope)
+        session_key = "" if signals.has_images or signals.has_video else self._session_key(envelope, candidates, scope)
         candidates = _fitting_candidates(candidates, signals.context_tokens + _requested_output_tokens(envelope))
         sticky = self._session_get(session_key, candidates)
         if sticky is not None:
@@ -552,7 +573,7 @@ class AutoRouter:
         build_headers: Any,
     ) -> RoutingDecision:
         cache_key = ""
-        if not signals.has_images:
+        if not signals.has_images and not signals.has_video:
             names = ",".join(sorted(c.name for c in candidates))
             digest = hashlib.sha256(
                 f"{(signals.last_user_text or signals.text)[:800]}|{names}|{self.config.default_model}|{self.config.complex_mode}|{self.config.complex_model}".encode()
@@ -687,6 +708,7 @@ class AutoRouter:
             + "\n- ".join(names)
             + "\n\n"
             f"Has images: {signals.has_images}\n"
+            f"Has video: {signals.has_video}\n"
             f"Estimated tokens: {signals.estimated_tokens}\n"
             f"Code-heavy: {signals.is_code_heavy}\n"
             f"Complex signals: {signals.is_complex}\n\n"

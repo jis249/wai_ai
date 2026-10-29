@@ -51,6 +51,7 @@ function Set-OllamaPerformanceDefaults {
 
     $defaults = @{
         OLLAMA_FLASH_ATTENTION = "1"
+        OLLAMA_KV_CACHE_TYPE = "q8_0"
         OLLAMA_KEEP_ALIVE = "24h"
         OLLAMA_MAX_LOADED_MODELS = "1"
         OLLAMA_NUM_PARALLEL = "1"

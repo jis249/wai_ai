@@ -127,8 +127,8 @@ class RateLimitConfig:
 @dataclass
 class AutoRouterSettings:
     enabled: bool = True
-    default_model: str = "qwen3-coder:30b-gpu"
-    classifier_model: str = "qwen3-coder:30b-gpu"
+    default_model: str = "qwen3.8:27b-gpu"
+    classifier_model: str = "qwen3.8:27b-gpu"
     classifier_timeout_seconds: float = 8.0
     complex_mode: str = "random"
     complex_model: str = ""

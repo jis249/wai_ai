@@ -9,14 +9,13 @@ from typing import Any
 
 from wai.db.connection import Database
 from wai.mcp.legacy import is_legacy_mcp_alias
+from wai.mcp.builtin import TOOLS as _BUILTIN_TOOLS
 from wai.mcp.client import fetch_mcp_tools, probe_mcp_server
 
 BUILTIN_WAI_ID = "00000000-0000-7000-8000-000000000001"
 
 BUILTIN_WAI_TOOLS: list[dict[str, str]] = [
-    {"name": "list_models", "description": "List models available to the caller"},
-    {"name": "list_keys", "description": "List API keys for the organization"},
-    {"name": "get_usage", "description": "Summarize token usage for the organization"},
+    {"name": t["name"], "description": t["description"]} for t in _BUILTIN_TOOLS
 ]
 
 
