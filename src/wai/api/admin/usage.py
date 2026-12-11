@@ -25,7 +25,7 @@ from wai.proxy.auto_router_settings import load_auto_router_config
 router = APIRouter()
 
 MAX_USAGE_RANGE_DAYS = 90
-VALID_GROUP_BY_ORG = {"", "model", "team", "key", "user", "day", "hour"}
+VALID_GROUP_BY_ORG = {"", "model", "team", "key", "user", "service_account", "day", "hour"}
 VALID_GROUP_BY_SYS = VALID_GROUP_BY_ORG | {"org"}
 
 
@@ -105,6 +105,23 @@ async def _enrich_group_labels(db, org_id: str, group_by: str, aggs: list[dict])
             names = {row["id"]: row["display_name"] or row["email"] for row in rows}
             for agg in aggs:
                 agg["group_label"] = names.get(agg.get("group_key") or "", agg.get("group_key") or "")
+    elif group_by == "service_account":
+        service_account_ids = [agg.get("group_key") for agg in aggs if agg.get("group_key")]
+        if service_account_ids:
+            placeholders = ",".join("?" * len(service_account_ids))
+            clauses = [f"id IN ({placeholders})"]
+            params = list(service_account_ids)
+            if org_id:
+                clauses.append("org_id = ?")
+                params.append(org_id)
+            rows = await db.fetchall(
+                f"SELECT id, name FROM service_accounts WHERE {' AND '.join(clauses)}",
+                tuple(params),
+            )
+            names = {row["id"]: row["name"] for row in rows}
+            for agg in aggs:
+                key = agg.get("group_key") or ""
+                agg["group_label"] = names.get(key, key)
     return aggs
 
 
@@ -149,6 +166,7 @@ async def system_admin_usage(
     aggs = await repo.get_scoped_usage_aggregates(
         h.db, oid, "", "", from_dt.isoformat(), to_dt.isoformat(), group_by,
     )
+    aggs = await _enrich_group_labels(h.db, oid, group_by, aggs)
     return UsageResponse(
         org_id=oid,
         **{"from": from_dt.isoformat()},

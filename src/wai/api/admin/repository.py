@@ -1125,16 +1125,24 @@ async def get_scoped_usage_aggregates(
         "team": "team_id",
         "key": "key_id",
         "user": "user_id",
+        "service_account": "k.service_account_id",
         "day": "LEFT(bucket_hour, 10)",
         "hour": "bucket_hour",
     }.get(group_by, "model_name")
-    clauses = ["org_id = ?", "bucket_hour >= ?", "bucket_hour < ?"]
-    params: list[Any] = [org_id, from_iso, to_iso]
+    clauses = ["usage_hourly.bucket_hour >= ?", "usage_hourly.bucket_hour < ?"]
+    params: list[Any] = [from_iso, to_iso]
+    if org_id:
+        clauses.insert(0, "usage_hourly.org_id = ?")
+        params.insert(0, org_id)
+    join_sql = ""
+    if group_by == "service_account":
+        join_sql = "JOIN api_keys k ON usage_hourly.key_id = k.id"
+        clauses.append("k.key_type = 'sa_key' AND k.service_account_id IS NOT NULL")
     if team_id:
-        clauses.append("team_id = ?")
+        clauses.append("usage_hourly.team_id = ?")
         params.append(team_id)
     if user_id:
-        clauses.append("user_id = ?")
+        clauses.append("usage_hourly.user_id = ?")
         params.append(user_id)
     where = " AND ".join(clauses)
     rows = await db.fetchall(
@@ -1146,7 +1154,7 @@ async def get_scoped_usage_aggregates(
                    COALESCE(SUM(cost_sum), 0) AS cost_estimate,
                    COALESCE(SUM(duration_sum_ms) / NULLIF(SUM(request_count), 0), 0)
                        AS avg_duration_ms
-            FROM usage_hourly WHERE {where}
+            FROM usage_hourly {join_sql} WHERE {where}
             GROUP BY {group_col} ORDER BY group_key""",
         tuple(params),
     )
